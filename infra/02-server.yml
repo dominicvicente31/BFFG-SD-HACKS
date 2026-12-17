@@ -102,6 +102,15 @@ Resources:
           PortMappings: [{ContainerPort: 8000, Protocol: tcp}]
           Secrets:
             - {Name: ANTHROPIC_API_KEY, ValueFrom: !Ref ApiKeySecret}
+          # Public-demo limits on Claude calls; see server/demo_guard.py.
+          # PROXY_HOPS is 2 because browsers reach this through CloudFront's
+          # /api/* behaviour, then the ALB, and each appends to X-Forwarded-For.
+          Environment:
+            - {Name: DEMO_MODE, Value: live}
+            - {Name: DEMO_PROXY_HOPS, Value: "2"}
+            - {Name: DEMO_RATE_LIMIT, Value: "15"}
+            - {Name: DEMO_RATE_WINDOW, Value: "3600"}
+            - {Name: DEMO_DAILY_CAP, Value: "300"}
           LogConfiguration:
             LogDriver: awslogs
             Options:
