@@ -1,4 +1,6 @@
 import re
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Any
 
 import permit_rag
@@ -9,6 +11,13 @@ import permit_rag
 # same self-hosted Claude + permit_type_stats.csv retrieval that /rag/chat
 # uses (permit_rag.answer_question), then reshape the answer into this
 # endpoint's reasons/sentiment_summary contract.
+
+
+# Live answers keyed by the question asked. The question depends only on zone,
+# community and capacity, so many parcels share one, and a public demo where
+# visitors open the same few parcels mostly hits this instead of Claude.
+_CACHE_SIZE = 512
+_cache: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 
 
 def _build_question(parcel: dict[str, Any]) -> str:
@@ -63,17 +72,27 @@ def _mock_rag_response(parcel: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def get_rag_context(parcel: dict[str, Any]) -> dict[str, Any]:
+async def get_rag_context(
+    parcel: dict[str, Any], allow_live: Callable[[], bool] = permit_rag._always
+) -> dict[str, Any]:
     """
     Asks Claude (via permit_rag, grounded in permit_type_stats.csv) for
     context on a parcel. Falls back to a mock response (matching the same
-    shape) if ANTHROPIC_API_KEY is unset or the call fails, so callers never
-    need to handle an error case themselves.
+    shape) if ANTHROPIC_API_KEY is unset, `allow_live` refuses, or the call
+    fails, so callers never need to handle an error case themselves.
     """
     question = _build_question(parcel)
-    result = await permit_rag.answer_question(question)
+    if question in _cache:
+        _cache.move_to_end(question)
+        return _cache[question]
+
+    result = await permit_rag.answer_question(question, allow_live)
 
     if result["source"] != "live":
         return {**_mock_rag_response(parcel), "source": result["source"], "error": result["error"]}
 
-    return {**_parse_chat_response(result["answer"]), "source": "live", "error": None}
+    answer = {**_parse_chat_response(result["answer"]), "source": "live", "error": None}
+    _cache[question] = answer
+    if len(_cache) > _CACHE_SIZE:
+        _cache.popitem(last=False)
+    return answer

@@ -4,9 +4,9 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 
+import demo_guard
 import parcel_lookup
 import permit_rag
 import precomputed_predictions
@@ -26,13 +26,8 @@ from models import (
 
 app = FastAPI(title="Building Permits Backend")
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# CORS, body-size cap and embed headers; a no-op on limits unless DEMO_MODE is set.
+demo_guard.install_demo_guard(app)
 
 
 @app.post("/search", response_model=SearchResponse)
@@ -69,7 +64,7 @@ async def parcel_detail(request: ParcelDetailRequest) -> ParcelDetailResponse:
 
 
 @app.post("/parcel-rag", response_model=RagResult)
-async def parcel_rag(request: ParcelDetailRequest) -> RagResult:
+async def parcel_rag(request: ParcelDetailRequest, http: Request) -> RagResult:
     """The narrative half of /parcel-detail, split out so it can't hold the
     page hostage.
 
@@ -86,7 +81,7 @@ async def parcel_rag(request: ParcelDetailRequest) -> RagResult:
     if parcel is None:
         raise HTTPException(status_code=404, detail=f"Unknown apn: {request.apn}")
 
-    return RagResult(**await rag_client.get_rag_context(parcel))
+    return RagResult(**await rag_client.get_rag_context(parcel, demo_guard.claude_budget(http)))
 
 
 @app.get("/model-info")
@@ -95,10 +90,11 @@ async def model_info() -> dict:
 
 
 @app.post("/rag/chat", response_model=RagChatResponse)
-async def rag_chat(request: RagChatRequest) -> RagChatResponse:
+async def rag_chat(request: RagChatRequest, http: Request) -> RagChatResponse:
     """General-purpose permit Q&A, grounded in permit_type_stats.csv. One-shot,
     no memory of prior questions — see /ws/rag/chat for a stateful version."""
-    result = await permit_rag.answer_question(request.message)
+    message = request.message[: demo_guard.MAX_MESSAGE_CHARS]
+    result = await permit_rag.answer_question(message, demo_guard.claude_budget(http))
     return RagChatResponse(**result)
 
 
@@ -130,7 +126,11 @@ async def rag_chat_ws(websocket: WebSocket) -> None:
     answer from a live one — plus "error", which only the streaming path
     can produce (see permit_rag.stream_conversation).
     """
+    if not demo_guard.origin_allowed(websocket):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
+    budget = demo_guard.claude_budget(websocket)
     messages: list[dict[str, str]] = []
     try:
         while True:
@@ -142,13 +142,13 @@ async def rag_chat_ws(websocket: WebSocket) -> None:
                 await websocket.send_json({"type": "ping"})
                 continue
 
-            question = (data.get("message") or "").strip()
+            question = (data.get("message") or "").strip()[: demo_guard.MAX_MESSAGE_CHARS]
             if not question:
                 continue
 
             messages.append({"role": "user", "content": question})
             parts: list[str] = []
-            async for frame in permit_rag.stream_conversation(messages):
+            async for frame in permit_rag.stream_conversation(messages, budget):
                 if frame["type"] == "chunk":
                     parts.append(frame["text"])
                 await websocket.send_json(frame)

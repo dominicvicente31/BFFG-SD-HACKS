@@ -46,6 +46,8 @@ jobs:
         env:
           VITE_API_BASE: ${{ vars.VITE_API_BASE }}
           VITE_TILES_URL: ${{ vars.VITE_TILES_URL }}
+          # Optional: shows the "Live demo" pill linking back to the portfolio.
+          VITE_PORTFOLIO_URL: ${{ vars.VITE_PORTFOLIO_URL }}
         run: |
           test -n "$VITE_API_BASE"  || { echo "VITE_API_BASE not set"; exit 1; }
           test -n "$VITE_TILES_URL" || { echo "VITE_TILES_URL not set"; exit 1; }

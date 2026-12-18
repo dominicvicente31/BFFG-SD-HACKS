@@ -39,6 +39,24 @@ back to a realistic mock response with the same shape, so nothing crashes.
 | Variable | Purpose |
 |---|---|
 | `ANTHROPIC_API_KEY` | Claude API key. Powers both `POST /rag/chat` and `/parcel-detail`'s `rag_result` (see `permit_rag.py`). |
+| `CLAUDE_MODEL`, `CLAUDE_MAX_TOKENS` | Model and answer length for every Claude call (default Haiku 4.5, 700). |
+| `DEMO_MODE` and other `DEMO_*` | Public-demo limits, off when unset. See below. |
+
+### Public demo limits
+
+`demo_guard.py` keeps the public deployment cheap. With `DEMO_MODE=live` (set
+in `infra/02-server.yml`), each visitor gets `DEMO_RATE_LIMIT` Claude calls per
+`DEMO_RATE_WINDOW` seconds, and all visitors together get `DEMO_DAILY_CAP` calls
+per day. This covers `/parcel-rag`, `/rag/chat` and every message on
+`/ws/rag/chat`. Past the limit the endpoint answers with the mock instead of an
+error, and the UI already labels that "not retrieved". `DEMO_MODE=mock` never
+calls Claude. `/parcel-rag` answers are also cached by question, so parcels with
+the same zone and community share one call.
+
+Limits are in memory per task and reset on restart. The daily cap is the real
+backstop: also set a monthly spend limit on the key in the Anthropic Console.
+The ALB is publicly reachable, so a caller who skips CloudFront can forge their
+per-visitor address. The daily cap still applies to them.
 
 ```bash
 copy .env.example .env

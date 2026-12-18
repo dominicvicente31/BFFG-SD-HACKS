@@ -1,6 +1,6 @@
 import csv
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, Optional
 
@@ -15,7 +15,9 @@ from anthropic import AsyncAnthropic
 # their finished output, not something this server regenerates.
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 STATS_PATH = Path(__file__).parent / "permit_type_stats.csv"
-MODEL = "claude-haiku-4-5-20251001"  # faster/cheaper than sonnet; matches the teammate's own update
+# Haiku: faster/cheaper than sonnet; matches the teammate's own update.
+MODEL = os.environ.get("CLAUDE_MODEL", "claude-haiku-4-5-20251001")
+MAX_TOKENS = int(os.environ.get("CLAUDE_MAX_TOKENS", "700"))
 
 SYSTEM = (
     "You are an expert assistant for San Diego real estate development, covering permit "
@@ -114,6 +116,17 @@ def _mock_answer(question: str) -> str:
     )
 
 
+def _limited_answer() -> str:
+    return (
+        "The live demo has used up its AI answers for now, so this is a placeholder "
+        "rather than a grounded answer. Please try again later."
+    )
+
+
+def _always() -> bool:
+    return True
+
+
 def _last_user_message(messages: list[dict[str, str]]) -> str:
     return next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
 
@@ -126,7 +139,9 @@ def _retrieval_query(messages: list[dict[str, str]]) -> str:
     return " ".join(user_turns[-2:])
 
 
-async def answer_conversation(messages: list[dict[str, str]]) -> dict[str, Any]:
+async def answer_conversation(
+    messages: list[dict[str, str]], allow_live: Callable[[], bool] = _always
+) -> dict[str, Any]:
     """
     Answers the newest user turn in `messages` (the full conversation so far,
     each item {"role": "user"|"assistant", "content": str}, ending on a user
@@ -134,9 +149,14 @@ async def answer_conversation(messages: list[dict[str, str]]) -> dict[str, Any]:
     Claude with the full history for follow-up context. Falls back to a mock
     answer if ANTHROPIC_API_KEY is unset or the call fails, so callers never
     need to handle an error case themselves.
+
+    `allow_live` is asked right before the Claude call (see
+    demo_guard.claude_budget); if it says no, the answer is a mock too.
     """
     if not ANTHROPIC_API_KEY:
         return {"answer": _mock_answer(_last_user_message(messages)), "source": "mock", "error": None}
+    if not allow_live():
+        return {"answer": _limited_answer(), "source": "mock", "error": "demo limit reached"}
 
     try:
         rows = _load_rows()
@@ -146,7 +166,7 @@ async def answer_conversation(messages: list[dict[str, str]]) -> dict[str, Any]:
         client = _get_client()
         response = await client.messages.create(
             model=MODEL,
-            max_tokens=700,
+            max_tokens=MAX_TOKENS,
             system=SYSTEM + f"RETRIEVED PERMIT STATISTICS:\n{context}",
             messages=messages,
         )
@@ -159,7 +179,9 @@ async def answer_conversation(messages: list[dict[str, str]]) -> dict[str, Any]:
         }
 
 
-async def stream_conversation(messages: list[dict[str, str]]) -> AsyncIterator[dict[str, Any]]:
+async def stream_conversation(
+    messages: list[dict[str, str]], allow_live: Callable[[], bool] = _always
+) -> AsyncIterator[dict[str, Any]]:
     """
     Streaming counterpart to answer_conversation, same inputs and same
     grounding. Yields one or more {"type": "chunk", "text": ...} frames as
@@ -181,6 +203,10 @@ async def stream_conversation(messages: list[dict[str, str]]) -> AsyncIterator[d
         yield {"type": "chunk", "text": _mock_answer(_last_user_message(messages))}
         yield {"type": "done", "source": "mock", "error": None}
         return
+    if not allow_live():
+        yield {"type": "chunk", "text": _limited_answer()}
+        yield {"type": "done", "source": "mock", "error": "demo limit reached"}
+        return
 
     streamed_any = False
     try:
@@ -191,7 +217,7 @@ async def stream_conversation(messages: list[dict[str, str]]) -> AsyncIterator[d
         client = _get_client()
         async with client.messages.stream(
             model=MODEL,
-            max_tokens=700,
+            max_tokens=MAX_TOKENS,
             system=SYSTEM + f"RETRIEVED PERMIT STATISTICS:\n{context}",
             messages=messages,
         ) as stream:
@@ -210,6 +236,6 @@ async def stream_conversation(messages: list[dict[str, str]]) -> AsyncIterator[d
     yield {"type": "done", "source": "live", "error": None}
 
 
-async def answer_question(question: str) -> dict[str, Any]:
+async def answer_question(question: str, allow_live: Callable[[], bool] = _always) -> dict[str, Any]:
     """Single-shot version, no history — used by POST /rag/chat and rag_client.py."""
-    return await answer_conversation([{"role": "user", "content": question}])
+    return await answer_conversation([{"role": "user", "content": question}], allow_live)
