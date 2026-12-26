@@ -29,6 +29,14 @@ after 3 API requests      554 MB
 `/search` filters the full 1,575,020-row frame with vectorized pandas, which
 materializes intermediates. It settles around half a gig.
 
+> **Update (Dec 2026):** with the `pandas==2.2.3` pin, the original loader
+> actually peaked at 1.6 GB. `parcel_lookup` now reads string columns as
+> categoricals, keeps one copy of the frame, and loads column by column, and
+> `/search` copies only the rows it returns. It now peaks at **~350 MB**, with
+> identical API output (checked on 3,000 parcels and 64 searches). 512 MB tiers
+> work now; see "Free hosting for a fork" below. The text below is the original
+> analysis.
+
 **This rules out every 512 MB tier.** Render free and Render Starter are both
 512 MB — the process will OOM on the second search. **Budget 1 GB minimum, 2 GB
 to be comfortable.**
@@ -90,7 +98,7 @@ This also fixes a live bug — see "Blockers" below.
 |---|---|---|---|
 | **Fly.io** | set to 1 GB | yes | `fly launch`, one `fly.toml`. Scales to zero if you accept the 14s wake. |
 | **Railway** | usage-based | yes | Easiest path. Reads the Dockerfile, sets env vars in the UI. |
-| Render | needs Standard (2 GB) | yes | Free and Starter are 512 MB — **will OOM**. |
+| Render | free (512 MB) since the memory work | yes | Free sleeps after 15 min idle. See `render.yaml`. |
 | Cloud Run | up to 32 GB | yes | Only viable with `--min-instances=1`. |
 
 Any of these is fine. Railway is the least ceremony; Fly is the cheapest at 1 GB.
@@ -190,45 +198,43 @@ Then load a parcel page and confirm the RAG panel does **not** say `mock`.
 
 ---
 
-## Free hosting for a fork: GitHub Pages + Hugging Face Space
+## Free hosting for a fork: GitHub Pages + Render
 
 The AWS setup above lives in the team's account. A fork can host its own copy
-for $0, deployed by GitHub Actions on every push to `main`:
+for $0:
 
-| Piece | Host | Workflow |
+| Piece | Host | Deployed by |
 |---|---|---|
-| Frontend + `parcels.pmtiles` | GitHub Pages, `https://<owner>.github.io/<repo>/` | `deploy-pages.yml` |
-| FastAPI server | Hugging Face Docker Space, `https://<owner>-<space>.hf.space` | `deploy-space.yml` |
+| Frontend + `parcels.pmtiles` | GitHub Pages, `https://<owner>.github.io/<repo>/` | `deploy-pages.yml` on push to `main` |
+| FastAPI server | Render free web service, `https://bffg-api.onrender.com` | `render.yaml` Blueprint, auto-deploys on push to `main` |
 
-A free Space has 16 GB of RAM and supports websockets, so it clears both
-constraints above. It sleeps after 48 h without traffic, and the first visit
-then waits about a minute. Meanwhile the frontend shows its "Sample data"
-banner. Pages serves range requests, so the tile archive needs no separate
-bucket.
+Render's free tier has 512 MB of RAM, and the server peaks at ~350 MB (see the
+update under "Memory" above). It supports websockets. The service
+sleeps after 15 minutes without traffic and takes about a minute to wake, and
+the frontend shows its "Sample data" banner meanwhile. Pages serves range
+requests, so the tile archive needs no separate bucket.
 
-Both workflows do nothing until `HF_SPACE` is set, and the AWS workflows skip
-themselves when `AWS_DEPLOY_ROLE` isn't set. Neither setup affects the other.
+`deploy-pages.yml` does nothing until `PAGES_API_BASE` is set, and the AWS
+workflows skip themselves when `AWS_DEPLOY_ROLE` isn't set, so neither setup
+affects the other.
 
 **One-time setup**
 
-1. Create a Hugging Face account and a **write** access token
-   (huggingface.co → Settings → Access Tokens).
+1. Render (free account, no card): New → **Blueprint** → connect GitHub → pick
+   this repo. Paste `ANTHROPIC_API_KEY` when asked. Copy the service URL once
+   it's live. If `bffg-api` was taken, Render adds a suffix.
 2. In the GitHub repo:
-   - Settings → Secrets and variables → Actions → **Secrets**:
-     `HF_TOKEN`, `ANTHROPIC_API_KEY`.
-   - Same page → **Variables**: `HF_SPACE` = `<hf-username>/bffg-api`.
-     Optional: `VITE_PORTFOLIO_URL` (default `https://dominic-vicente.com`) and
-     `DEMO_ALLOWED_ORIGINS` (default `https://<owner>.github.io`).
+   - Settings → Secrets and variables → Actions → **Variables**:
+     `PAGES_API_BASE` = that URL. Optional: `VITE_PORTFOLIO_URL` (default
+     `https://dominic-vicente.com`).
    - Settings → Pages → Source: **GitHub Actions**.
-   - Actions tab: enable workflows (forks start with them off).
-3. Actions → run **Deploy server (Hugging Face Space)**, then **Deploy frontend
-   (GitHub Pages)**. The Space is created on the first run.
-4. Set a monthly spend limit on the API key in the Anthropic Console. The Space
-   runs with `DEMO_MODE=live` (see `server/demo_guard.py`).
+   - Actions tab: enable workflows (forks start with them off), then run
+     **Deploy frontend (GitHub Pages)**.
+3. Set a monthly spend limit on the API key in the Anthropic Console. The
+   server runs with `DEMO_MODE=live` (see `server/demo_guard.py`).
 
 **Custom domain (optional).** To serve it as `bffg.dominic-vicente.com`, add a
 CNAME record for `bffg` pointing to `<owner>.github.io` at the DNS host, then
 enter the domain under Settings → Pages. The workflow picks up the new base
-path by itself. Then set `DEMO_ALLOWED_ORIGINS` to
-`https://bffg.dominic-vicente.com` and rerun the Space deploy, or the chat
-websocket will be refused.
+path by itself. Then add the domain to `DEMO_ALLOWED_ORIGINS` in
+`render.yaml`, or the chat websocket will be refused.

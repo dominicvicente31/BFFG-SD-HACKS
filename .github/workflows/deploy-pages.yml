@@ -2,10 +2,11 @@ name: Deploy frontend (GitHub Pages)
 
 # Free hosting for a fork, alongside the AWS deploy in deploy-frontend.yml.
 # Serves the app at https://<owner>.github.io/<repo>/ and talks to the API on
-# the Hugging Face Space that deploy-space.yml publishes.
+# Render (render.yaml).
 #
-# Opt-in: does nothing until the HF_SPACE repo variable is set (e.g.
-# "dominicv/bffg-api"). Also set Settings → Pages → Source to "GitHub Actions".
+# Opt-in: does nothing until the PAGES_API_BASE repo variable is set to the
+# Render service URL (e.g. https://bffg-api.onrender.com). Also set
+# Settings → Pages → Source to "GitHub Actions".
 
 on:
   push:
@@ -26,7 +27,7 @@ concurrency:
 
 jobs:
   build:
-    if: vars.HF_SPACE != ''
+    if: vars.PAGES_API_BASE != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,17 +44,14 @@ jobs:
       - run: npm ci
         working-directory: frontend
 
-      # A Space "owner/name" is served at https://owner-name.hf.space, lowercased
-      # with "_" and "." turned into "-".
       - name: Build
         working-directory: frontend
         env:
-          HF_SPACE: ${{ vars.HF_SPACE }}
+          VITE_API_BASE: ${{ vars.PAGES_API_BASE }}
           VITE_PORTFOLIO_URL: ${{ vars.VITE_PORTFOLIO_URL || 'https://dominic-vicente.com' }}
         run: |
           base_url="${{ steps.pages.outputs.base_url }}"
           export VITE_BASE="${{ steps.pages.outputs.base_path }}/"
-          export VITE_API_BASE="https://$(echo "$HF_SPACE" | tr '[:upper:]' '[:lower:]' | tr '/_.' '---').hf.space"
           # Served from this same Pages site, which answers range requests.
           export VITE_TILES_URL="$base_url/parcels.pmtiles"
           echo "base=$VITE_BASE api=$VITE_API_BASE tiles=$VITE_TILES_URL"

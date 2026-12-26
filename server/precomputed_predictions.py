@@ -1,5 +1,6 @@
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 import parcel_lookup
@@ -26,7 +27,13 @@ def filter_parcels(
     if community:
         mask &= df["situs_community"] == community.strip()
 
-    matches = df[mask].sort_values("permit_fee").head(limit)
+    # Sort row numbers by fee and copy only the rows returned. df[mask] would
+    # copy every column of every match first: a ~100 MB spike for a broad
+    # query, which a 512 MB host can't absorb.
+    rows = np.flatnonzero(mask.to_numpy())
+    fees = df["permit_fee"].to_numpy()[rows]
+    top = rows[np.argsort(fees, kind="quicksort")[:limit]]
+    matches = df.iloc[top][["apn", "archetype", "median_days", "permit_fee", "prob_issued_365d"]]
 
     return [
         ParcelMatch(

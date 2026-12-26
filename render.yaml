@@ -1,0 +1,44 @@
+# Render Blueprint for the FastAPI server: free hosting for a fork, alongside
+# the AWS deploy in infra/. Render → New → Blueprint → pick this repo; it
+# asks for ANTHROPIC_API_KEY, then redeploys on every push to main.
+#
+# The free instance has 512 MB of RAM; parcel_lookup keeps the server under
+# that (see its CATEGORY_COLS note). It sleeps after 15 minutes without
+# traffic and takes about a minute to wake, during which the frontend shows
+# its "Sample data" banner. The frontend itself is on GitHub Pages
+# (deploy-pages.yml).
+services:
+  - type: web
+    name: bffg-api
+    runtime: docker
+    plan: free
+    # The image needs data/*.parquet as well as server/, so build from the root.
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - server/**
+        - data/predictions.parquet
+        - data/predictions_meta.json
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # server/Dockerfile listens on 8000; Render routes to $PORT.
+      - key: PORT
+        value: "8000"
+      - key: DEMO_MODE
+        value: live
+      # Render's proxy chain isn't documented; see demo_guard.PROXY_HOPS.
+      - key: DEMO_PROXY_HOPS
+        value: "0"
+      - key: DEMO_RATE_LIMIT
+        value: "15"
+      - key: DEMO_RATE_WINDOW
+        value: "3600"
+      - key: DEMO_DAILY_CAP
+        value: "300"
+      # The GitHub Pages origin. Add any custom domain here too, or the chat
+      # websocket is refused.
+      - key: DEMO_ALLOWED_ORIGINS
+        value: https://dominicvicente31.github.io

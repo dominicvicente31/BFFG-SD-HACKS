@@ -57,9 +57,8 @@ FRAME_ANCESTORS = os.getenv(
 # Each proxy appends the address it received the request from, so the client
 # is the Nth entry from the right. Production is CloudFront -> ALB, so 2 there;
 # 1 for the ALB alone. Earlier entries are client-supplied and can't be trusted.
-# 0 takes the leftmost entry instead: for hosts with an unknown proxy chain
-# (Hugging Face Spaces), where a wrong count would put every visitor in one
-# bucket. A client can forge that entry, but the daily cap still holds.
+# 0 takes the leftmost entry instead: for hosts with an undocumented proxy
+# chain (Render), where a wrong count would put every visitor in one bucket. A client can forge that entry, but the daily cap still holds.
 PROXY_HOPS = int(os.getenv("DEMO_PROXY_HOPS", "1"))
 
 if DEMO_MODE not in {"", "mock", "live"}:
