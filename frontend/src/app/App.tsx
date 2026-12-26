@@ -9,7 +9,9 @@ import { InsightsPage } from "../features/insights";
  */
 export default function App() {
   return (
-    <BrowserRouter>
+    // basename follows Vite's base, so the same routes work at / and under
+    // GitHub Pages' /<repo>/ prefix.
+    <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "")}>
       <Routes>
         <Route path="/" element={<MapPage />} />
         {/* apn is optional: /parcel opens the finder, /parcel/:apn the detail. */}

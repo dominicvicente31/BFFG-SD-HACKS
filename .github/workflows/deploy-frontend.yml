@@ -21,6 +21,9 @@ env:
 
 jobs:
   deploy:
+    # Skipped where no AWS deploy role is configured (e.g. a fork that
+    # deploys with deploy-pages.yml / deploy-space.yml instead).
+    if: vars.AWS_DEPLOY_ROLE != ''
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

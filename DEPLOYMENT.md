@@ -187,3 +187,48 @@ curl -I -H 'Range: bytes=0-1023' $TILES_URL                  # expect 206 + Acce
 ```
 
 Then load a parcel page and confirm the RAG panel does **not** say `mock`.
+
+---
+
+## Free hosting for a fork: GitHub Pages + Hugging Face Space
+
+The AWS setup above lives in the team's account. A fork can host its own copy
+for $0, deployed by GitHub Actions on every push to `main`:
+
+| Piece | Host | Workflow |
+|---|---|---|
+| Frontend + `parcels.pmtiles` | GitHub Pages, `https://<owner>.github.io/<repo>/` | `deploy-pages.yml` |
+| FastAPI server | Hugging Face Docker Space, `https://<owner>-<space>.hf.space` | `deploy-space.yml` |
+
+A free Space has 16 GB of RAM and supports websockets, so it clears both
+constraints above. It sleeps after 48 h without traffic, and the first visit
+then waits about a minute. Meanwhile the frontend shows its "Sample data"
+banner. Pages serves range requests, so the tile archive needs no separate
+bucket.
+
+Both workflows do nothing until `HF_SPACE` is set, and the AWS workflows skip
+themselves when `AWS_DEPLOY_ROLE` isn't set. Neither setup affects the other.
+
+**One-time setup**
+
+1. Create a Hugging Face account and a **write** access token
+   (huggingface.co → Settings → Access Tokens).
+2. In the GitHub repo:
+   - Settings → Secrets and variables → Actions → **Secrets**:
+     `HF_TOKEN`, `ANTHROPIC_API_KEY`.
+   - Same page → **Variables**: `HF_SPACE` = `<hf-username>/bffg-api`.
+     Optional: `VITE_PORTFOLIO_URL` (default `https://dominic-vicente.com`) and
+     `DEMO_ALLOWED_ORIGINS` (default `https://<owner>.github.io`).
+   - Settings → Pages → Source: **GitHub Actions**.
+   - Actions tab: enable workflows (forks start with them off).
+3. Actions → run **Deploy server (Hugging Face Space)**, then **Deploy frontend
+   (GitHub Pages)**. The Space is created on the first run.
+4. Set a monthly spend limit on the API key in the Anthropic Console. The Space
+   runs with `DEMO_MODE=live` (see `server/demo_guard.py`).
+
+**Custom domain (optional).** To serve it as `bffg.dominic-vicente.com`, add a
+CNAME record for `bffg` pointing to `<owner>.github.io` at the DNS host, then
+enter the domain under Settings → Pages. The workflow picks up the new base
+path by itself. Then set `DEMO_ALLOWED_ORIGINS` to
+`https://bffg.dominic-vicente.com` and rerun the Space deploy, or the chat
+websocket will be refused.
