@@ -1,0 +1,77 @@
+name: Deploy frontend (GitHub Pages)
+
+# Free hosting for a fork, alongside the AWS deploy in deploy-frontend.yml.
+# Serves the app at https://<owner>.github.io/<repo>/ and talks to the API on
+# the Hugging Face Space that deploy-space.yml publishes.
+#
+# Opt-in: does nothing until the HF_SPACE repo variable is set (e.g.
+# "dominicv/bffg-api"). Also set Settings → Pages → Source to "GitHub Actions".
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: vars.HF_SPACE != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/configure-pages@v5
+        id: pages
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci
+        working-directory: frontend
+
+      # A Space "owner/name" is served at https://owner-name.hf.space, lowercased
+      # with "_" and "." turned into "-".
+      - name: Build
+        working-directory: frontend
+        env:
+          HF_SPACE: ${{ vars.HF_SPACE }}
+          VITE_PORTFOLIO_URL: ${{ vars.VITE_PORTFOLIO_URL || 'https://dominic-vicente.com' }}
+        run: |
+          base_url="${{ steps.pages.outputs.base_url }}"
+          export VITE_BASE="${{ steps.pages.outputs.base_path }}/"
+          export VITE_API_BASE="https://$(echo "$HF_SPACE" | tr '[:upper:]' '[:lower:]' | tr '/_.' '---').hf.space"
+          # Served from this same Pages site, which answers range requests.
+          export VITE_TILES_URL="$base_url/parcels.pmtiles"
+          echo "base=$VITE_BASE api=$VITE_API_BASE tiles=$VITE_TILES_URL"
+          npm run build
+          # Pages has no SPA rewrite; it serves 404.html for unknown paths, so a
+          # copy of the shell makes deep links like /parcel/<apn> load the app.
+          cp dist/index.html dist/404.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

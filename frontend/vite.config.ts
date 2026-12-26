@@ -46,6 +46,9 @@ function maplibreWorker(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), maplibreWorker()],
+  // "/" for the CloudFront deploy. GitHub Pages serves a project site under
+  // /<repo>/, so deploy-pages.yml builds with VITE_BASE=/BFFG-SD-HACKS/.
+  base: process.env.VITE_BASE ?? "/",
   server: { port: 5173 },
   // No optimizeDeps.exclude for maplibre-gl. That was a v6 workaround for its
   // separate worker chunk; v5 inlines the worker, and excluding it makes Vite
